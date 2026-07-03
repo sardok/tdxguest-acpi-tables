@@ -166,11 +166,17 @@ fn main() {
         dsdt_payload_legacy[cscn_limit_pos + 3] = cpu_count as u8;
     }
 
+    let pci_count = args.pci.unwrap_or(0);
+
     // Calculate start addresses for PCI holes following QEMU Q35 memory split rules
     let below_4g_mem_gb = if mem_size_gb >= 3 { 2 } else { mem_size_gb };
     let above_4g_mem_gb = mem_size_gb - below_4g_mem_gb;
     let hole32_start_gb = below_4g_mem_gb;
-    let hole64_start_gb = 4 + above_4g_mem_gb;
+    let hole64_start_gb = if pci_count > 0 {
+        56 * 1024 // 56 TB (TDX shared memory boundary)
+    } else {
+        4 + above_4g_mem_gb
+    };
 
     // Patch the PCI64 descriptor dynamically in DSDT payload
     acpi::patch_dsdt_pci64(&mut dsdt_payload_legacy, hole64_start_gb);
@@ -178,8 +184,6 @@ fn main() {
     // Patch the PCI32 descriptor dynamically in DSDT payload
     acpi::patch_dsdt_pci32(&mut dsdt_payload_legacy, hole32_start_gb);
 
-
-    let pci_count = args.pci.unwrap_or(0);
 
     // B. COMPILER PATH (DSL Modification) -> test2.bin
     // 1. Generate and compile the DSDT using dsdt module
@@ -318,7 +322,7 @@ fn main() {
 
     // 4. Generate the tables for Path A (Legacy Binary Patching) -> output_path (e.g. test.bin)
     let mut tables_legacy = AcpiBuildTables::new();
-    tables_legacy.build_x86_table_data(oem_id, oem_table_id, dsdt_payload_legacy, &madt, &mcfg, false);
+    tables_legacy.build_x86_table_data(oem_id, oem_table_id, dsdt_payload_legacy, &madt, &mcfg, false, pci_count > 0);
 
     let mut file_legacy = match File::create(output_path) {
         Ok(f) => f,
@@ -341,7 +345,7 @@ fn main() {
     };
 
     let mut tables_compiled = AcpiBuildTables::new();
-    tables_compiled.build_x86_table_data(oem_id, oem_table_id, dsdt_payload_compiled, &madt, &mcfg, false);
+    tables_compiled.build_x86_table_data(oem_id, oem_table_id, dsdt_payload_compiled, &madt, &mcfg, false, pci_count > 0);
 
     let mut file_compiled = match File::create(&output_path2) {
         Ok(f) => f,

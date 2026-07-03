@@ -608,6 +608,7 @@ impl AcpiBuildTables {
         madt: &MadtTable,
         mcfg: &McfgTable,
         has_hpet: bool,
+        force_apic_physical: bool,
     ) {
         // Clear any existing data
         self.table_data.clear();
@@ -624,7 +625,10 @@ impl AcpiBuildTables {
 
         // 3. Append FADT (pointing to FACS and DSDT offsets)
         let fadt_offset = self.table_data.len() as u32;
-        let fadt = FADT::new(oem_id, oem_table_id, 3, 0, dsdt_offset);
+        let mut fadt = FADT::new(oem_id, oem_table_id, 3, 0, dsdt_offset);
+        if force_apic_physical {
+            fadt.flags |= 0x40000;
+        }
         self.table_data.extend_from_slice(&fadt.to_bytes());
 
         // 4. Append MADT (APIC)

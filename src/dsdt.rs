@@ -135,7 +135,11 @@ pub fn generate_modified_dsdt_dsl(cpu_count: usize, mem_size_gb: u64, serial: bo
     let below_4g_mem_gb = if mem_size_gb >= 3 { 2 } else { mem_size_gb };
     let above_4g_mem_gb = mem_size_gb - below_4g_mem_gb;
     let hole32_start_gb = below_4g_mem_gb;
-    let hole64_start_gb = 4 + above_4g_mem_gb;
+    let hole64_start_gb = if pci_count > 0 {
+        56 * 1024 // 56 TB (TDX shared memory boundary)
+    } else {
+        4 + above_4g_mem_gb
+    };
 
     // 1. Patch PCI32 (DWordMemory) range minimum and length
     let pci32_min = (hole32_start_gb * 1024 * 1024 * 1024) as u32;
