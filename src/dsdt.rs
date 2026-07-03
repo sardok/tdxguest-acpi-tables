@@ -22,7 +22,7 @@ const COM1_DEVICE_BLOCK: &str = "\
 
 /// Reads 2cpu-dsdt.dsl, duplicates the CPU entries for a given cpu_count (when cpu_count > 2),
 /// and saves the modified DSL file.
-pub fn generate_modified_dsdt_dsl(cpu_count: usize, mem_size_gb: u64) -> Result<String, String> {
+pub fn generate_modified_dsdt_dsl(cpu_count: usize, mem_size_gb: u64, serial: bool, pci_count: usize) -> Result<String, String> {
     if cpu_count < 2 {
         return Err("CPU count cannot be lower than 2".to_string());
     }
@@ -38,13 +38,36 @@ pub fn generate_modified_dsdt_dsl(cpu_count: usize, mem_size_gb: u64) -> Result<
     // Normalize line endings to LF (\n)
     content = content.replace("\r\n", "\n");
 
-    // Insert COM1 serial device block before RTC device
-    let rtc_pattern = "                Device (RTC)";
-    if !content.contains(rtc_pattern) {
-        return Err("Failed to find Device (RTC) in DSL file".to_string());
+    if serial {
+        // Insert COM1 serial device block before RTC device
+        let rtc_pattern = "                Device (RTC)";
+        if !content.contains(rtc_pattern) {
+            return Err("Failed to find Device (RTC) in DSL file".to_string());
+        }
+        let com1_replacement = format!("{}{}", COM1_DEVICE_BLOCK, rtc_pattern);
+        content = content.replace(rtc_pattern, &com1_replacement);
     }
-    let com1_replacement = format!("{}{}", COM1_DEVICE_BLOCK, rtc_pattern);
-    content = content.replace(rtc_pattern, &com1_replacement);
+
+    // Qemu Q35 Slot 0 is reserved for the host bridge.
+    if pci_count > 0 {
+        let mut pci_devices = String::new();
+        for i in 1..=pci_count {
+            let dev_fn = i << 3;
+            let name = format!("S{:02X}", dev_fn);
+            let adr = (i as u32) << 16;
+            pci_devices.push_str(&format!(
+                "\n            Device ({})\n            {{\n                Name (_ADR, 0x{:08X})  // _ADR: Address\n            }}",
+                name, adr
+            ));
+        }
+
+        let s00_pattern = "            Device (S00)\n            {\n                Name (_ADR, Zero)  // _ADR: Address\n            }";
+        if !content.contains(s00_pattern) {
+            return Err("Failed to find Device (S00) in DSL file".to_string());
+        }
+        let pci_replacement = format!("{}{}", s00_pattern, pci_devices);
+        content = content.replace(s00_pattern, &pci_replacement);
+    }
 
     if cpu_count > 2 {
         let is_legacy = content.contains("LEqual (Arg0, One)");

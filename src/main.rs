@@ -37,6 +37,13 @@ struct Args {
     /// Memory size in GB
     #[arg(value_name = "MEM_SIZE_GB")]
     mem_size_gb: u64,
+
+    #[arg(long)]
+    serial: bool,
+
+    /// Optional PCI slot count to dynamically inject (defaults to 1 if flag is present but value is omitted)
+    #[arg(long = "pci", num_args = 0..=1, default_missing_value = "1")]
+    pci: Option<usize>,
 }
 
 fn generate_cpu_block(i: usize) -> Vec<u8> {
@@ -75,6 +82,7 @@ fn main() {
     let output_path = &args.output_file;
     let cpu_count = args.cpu_count;
     let mem_size_gb = args.mem_size_gb;
+    let serial = args.serial;
 
     // A. LEGACY PATH (Binary Patching) -> test.bin
     // 1. Load the real 2cpu-dsdt.aml table from the filesystem
@@ -171,9 +179,11 @@ fn main() {
     acpi::patch_dsdt_pci32(&mut dsdt_payload_legacy, hole32_start_gb);
 
 
+    let pci_count = args.pci.unwrap_or(0);
+
     // B. COMPILER PATH (DSL Modification) -> test2.bin
     // 1. Generate and compile the DSDT using dsdt module
-    let aml_file_path = match dsdt::generate_modified_dsdt_dsl(cpu_count, mem_size_gb) {
+    let aml_file_path = match dsdt::generate_modified_dsdt_dsl(cpu_count, mem_size_gb, serial, pci_count) {
         Ok(path) => path,
         Err(e) => {
             eprintln!("Error: Failed to generate DSDT AML: {}", e);
