@@ -20,9 +20,65 @@ const COM1_DEVICE_BLOCK: &str = "\
                     })
                 }\n\n";
 
+const PCIE_PORT_DEVICE_BLOCK: &str = r#"            Device (S10)
+            {
+                Name (_ADR, 0x00020000)  // _ADR: Address
+                Name (BSEL, Zero)
+                Device (S00)
+                {
+                    Name (_ADR, Zero)  // _ADR: Address
+                    Name (ASUN, Zero)
+                    Method (_DSM, 4, Serialized)  // _DSM: Device-Specific Method
+                    {
+                        Store (Package (0x02)
+                            {
+                                Zero,
+                                Zero
+                            }, Local0)
+                        Store (BSEL, Index (Local0, Zero))
+                        Store (ASUN, Index (Local0, One))
+                        Return (PDSM (Arg0, Arg1, Arg2, Arg3, Local0))
+                    }
+
+                    Name (_SUN, Zero)  // _SUN: Slot User Number
+                    Method (_EJ0, 1, NotSerialized)  // _EJx: Eject Device, x=0-9
+                    {
+                        PCEJ (BSEL, _SUN)
+                    }
+                }
+
+                Method (DVNT, 2, NotSerialized)
+                {
+                    If (And (Arg0, One))
+                    {
+                        Notify (S00, Arg1)
+                    }
+                }
+            }"#;
+
+const PCIE_PCNT_BLOCK: &str = r#"    Scope (\_SB.PCI0)
+    {
+        Scope (S10)
+        {
+            Method (PCNT, 0, NotSerialized)
+            {
+                Store (Zero, BNUM) /* \_SB_.PCI0.BNUM */
+                DVNT (PCIU, One)
+                DVNT (PCID, 0x03)
+            }
+        }
+
+        Method (PCNT, 0, NotSerialized)
+        {
+            ^S10.PCNT ()
+        }
+    }
+
+"#;
+
 /// Reads 2cpu-dsdt.dsl, duplicates the CPU entries for a given cpu_count (when cpu_count > 2),
 /// and saves the modified DSL file.
-pub fn generate_modified_dsdt_dsl(cpu_count: usize, mem_size_gb: u64, serial: bool, pci_count: usize) -> Result<String, String> {
+pub fn generate_modified_dsdt_dsl(cpu_count: usize, mem_size_gb: u64, serial: bool, pci_count: usize, pcie: bool) -> Result<String, String> {
     if cpu_count < 2 {
         return Err("CPU count cannot be lower than 2".to_string());
     }
@@ -49,16 +105,22 @@ pub fn generate_modified_dsdt_dsl(cpu_count: usize, mem_size_gb: u64, serial: bo
     }
 
     // Qemu Q35 Slot 0 is reserved for the host bridge.
-    if pci_count > 0 {
+    if pci_count > 0 || pcie {
         let mut pci_devices = String::new();
-        for i in 1..=pci_count {
-            let dev_fn = i << 3;
-            let name = format!("S{:02X}", dev_fn);
-            let adr = (i as u32) << 16;
-            pci_devices.push_str(&format!(
-                "\n            Device ({})\n            {{\n                Name (_ADR, 0x{:08X})  // _ADR: Address\n            }}",
-                name, adr
-            ));
+        let total_pci = if pcie { pci_count.max(2) } else { pci_count };
+
+        for i in 1..=total_pci {
+            if pcie && i == 2 {
+                pci_devices.push_str(&format!("\n{}", PCIE_PORT_DEVICE_BLOCK));
+            } else {
+                let dev_fn = i << 3;
+                let name = format!("S{:02X}", dev_fn);
+                let adr = (i as u32) << 16;
+                pci_devices.push_str(&format!(
+                    "\n            Device ({})\n            {{\n                Name (_ADR, 0x{:08X})  // _ADR: Address\n            }}",
+                    name, adr
+                ));
+            }
         }
 
         let s00_pattern = "            Device (S00)\n            {\n                Name (_ADR, Zero)  // _ADR: Address\n            }";
@@ -67,6 +129,20 @@ pub fn generate_modified_dsdt_dsl(cpu_count: usize, mem_size_gb: u64, serial: bo
         }
         let pci_replacement = format!("{}{}", s00_pattern, pci_devices);
         content = content.replace(s00_pattern, &pci_replacement);
+    }
+
+    if pcie {
+        // Find the second Scope (_GPE) by matching the full _E01 handler pattern,
+        // and insert PCIE_PCNT_BLOCK right before it to preserve correct definition order.
+        let gpe_e01_pattern = "    Scope (_GPE)\n    {\n        Method (_E01, 0, NotSerialized)  // _Exx: Edge-Triggered GPE, xx=0x00-0xFF\n        {\n        }\n    }";
+        if !content.contains(gpe_e01_pattern) {
+            return Err("Failed to find _E01 GPE method in DSL file".to_string());
+        }
+
+        let gpe_e01_replacement = "    Scope (_GPE)\n    {\n        Method (_E01, 0, NotSerialized)  // _Exx: Edge-Triggered GPE, xx=0x00-0xFF\n        {\n            Acquire (\\_SB.PCI0.BLCK, 0xFFFF)\n            \\_SB.PCI0.PCNT ()\n            Release (\\_SB.PCI0.BLCK)\n        }\n    }";
+
+        let pcie_replacement = format!("{}{}", PCIE_PCNT_BLOCK, gpe_e01_replacement);
+        content = content.replace(gpe_e01_pattern, &pcie_replacement);
     }
 
     if cpu_count > 2 {
@@ -135,7 +211,7 @@ pub fn generate_modified_dsdt_dsl(cpu_count: usize, mem_size_gb: u64, serial: bo
     let below_4g_mem_gb = if mem_size_gb >= 3 { 2 } else { mem_size_gb };
     let above_4g_mem_gb = mem_size_gb - below_4g_mem_gb;
     let hole32_start_gb = below_4g_mem_gb;
-    let hole64_start_gb = if pci_count > 0 {
+    let hole64_start_gb = if pci_count > 0 || pcie {
         56 * 1024 // 56 TB (TDX shared memory boundary)
     } else {
         4 + above_4g_mem_gb
@@ -157,10 +233,13 @@ pub fn generate_modified_dsdt_dsl(cpu_count: usize, mem_size_gb: u64, serial: bo
     content = content.replace(pci32_len_pattern, &pci32_len_replacement);
 
     // 2. Patch PCI64 (QWordMemory) range minimum, maximum, and length
-    let hole64_size_gb: u64 = 32;
     let pci64_min = hole64_start_gb * 1024 * 1024 * 1024;
-    let pci64_max = (hole64_start_gb + hole64_size_gb) * 1024 * 1024 * 1024 - 1;
-    let pci64_len = hole64_size_gb * 1024 * 1024 * 1024;
+    let pci64_len = if pcie {
+        32 * 1024 * 1024 * 1024 + 16 * 1024 // 32 GB + 16 KB
+    } else {
+        32 * 1024 * 1024 * 1024 // 32 GB
+    };
+    let pci64_max = pci64_min + pci64_len - 1;
 
     let pci64_min_pattern = "0x0000000280000000, // Range Minimum";
     let pci64_min_replacement = format!("0x{:016X}, // Range Minimum", pci64_min);

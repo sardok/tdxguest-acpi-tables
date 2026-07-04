@@ -44,6 +44,10 @@ struct Args {
     /// Optional PCI slot count to dynamically inject (defaults to 1 if flag is present but value is omitted)
     #[arg(long = "pci", num_args = 0..=1, default_missing_value = "1")]
     pci: Option<usize>,
+
+    /// Add hotpluggable PCIe slot
+    #[arg(long)]
+    pcie: bool,
 }
 
 fn generate_cpu_block(i: usize) -> Vec<u8> {
@@ -172,7 +176,7 @@ fn main() {
     let below_4g_mem_gb = if mem_size_gb >= 3 { 2 } else { mem_size_gb };
     let above_4g_mem_gb = mem_size_gb - below_4g_mem_gb;
     let hole32_start_gb = below_4g_mem_gb;
-    let hole64_start_gb = if pci_count > 0 {
+    let hole64_start_gb = if pci_count > 0 || args.pcie {
         56 * 1024 // 56 TB (TDX shared memory boundary)
     } else {
         4 + above_4g_mem_gb
@@ -187,7 +191,7 @@ fn main() {
 
     // B. COMPILER PATH (DSL Modification) -> test2.bin
     // 1. Generate and compile the DSDT using dsdt module
-    let aml_file_path = match dsdt::generate_modified_dsdt_dsl(cpu_count, mem_size_gb, serial, pci_count) {
+    let aml_file_path = match dsdt::generate_modified_dsdt_dsl(cpu_count, mem_size_gb, serial, pci_count, args.pcie) {
         Ok(path) => path,
         Err(e) => {
             eprintln!("Error: Failed to generate DSDT AML: {}", e);
@@ -322,7 +326,7 @@ fn main() {
 
     // 4. Generate the tables for Path A (Legacy Binary Patching) -> output_path (e.g. test.bin)
     let mut tables_legacy = AcpiBuildTables::new();
-    tables_legacy.build_x86_table_data(oem_id, oem_table_id, dsdt_payload_legacy, &madt, &mcfg, false, pci_count > 0);
+    tables_legacy.build_x86_table_data(oem_id, oem_table_id, dsdt_payload_legacy, &madt, &mcfg, false, pci_count > 0 || args.pcie);
 
     let mut file_legacy = match File::create(output_path) {
         Ok(f) => f,
@@ -345,7 +349,7 @@ fn main() {
     };
 
     let mut tables_compiled = AcpiBuildTables::new();
-    tables_compiled.build_x86_table_data(oem_id, oem_table_id, dsdt_payload_compiled, &madt, &mcfg, false, pci_count > 0);
+    tables_compiled.build_x86_table_data(oem_id, oem_table_id, dsdt_payload_compiled, &madt, &mcfg, false, pci_count > 0 || args.pcie);
 
     let mut file_compiled = match File::create(&output_path2) {
         Ok(f) => f,
