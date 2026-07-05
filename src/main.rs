@@ -1,10 +1,17 @@
-use clap::Parser;
 use std::path::PathBuf;
 
+use clap::Parser;
+use tdxguest_acpi_tables::BuildOptions;
+
 fn parse_cpu_count(s: &str) -> Result<usize, String> {
-    let cpu_count: usize = s.parse().map_err(|_| format!("`{}` isn't a valid integer", s))?;
+    let cpu_count: usize = s
+        .parse()
+        .map_err(|_| format!("`{}` isn't a valid integer", s))?;
     if cpu_count < 2 {
-        Err(format!("CPU count must be greater than 1 (got {})", cpu_count))
+        Err(format!(
+            "CPU count must be greater than 1 (got {})",
+            cpu_count
+        ))
     } else {
         Ok(cpu_count)
     }
@@ -44,7 +51,7 @@ struct Args {
     keep_dsdt_files: bool,
 }
 
-impl From<&Args> for tdxguest_acpi_tables::BuildOptions {
+impl From<&Args> for BuildOptions {
     fn from(args: &Args) -> Self {
         tdxguest_acpi_tables::BuildOptions {
             cpu_count: args.cpu_count,
@@ -60,7 +67,7 @@ impl From<&Args> for tdxguest_acpi_tables::BuildOptions {
 fn main() {
     env_logger::init();
     let args = Args::parse();
-    let options = tdxguest_acpi_tables::BuildOptions::from(&args);
+    let options = (&args).into();
 
     if let Err(e) = tdxguest_acpi_tables::build(&args.output_file, options) {
         eprintln!("Error: {}", e);

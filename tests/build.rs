@@ -6,7 +6,6 @@ use anyhow::Result;
 use sha2::{Digest, Sha256};
 use tdxguest_acpi_tables::BuildOptions;
 
-
 const ACPI_TABLES_DIR: &str = "tests/acpi_tables";
 
 pub fn compute_file_sha256(path: &Path) -> Result<String, std::io::Error> {
@@ -29,7 +28,7 @@ pub fn compute_file_sha256(path: &Path) -> Result<String, std::io::Error> {
 /// Cleans up all generated files (both the binary and standalone .aml).
 pub fn verify_acpi_table(ref_file: &str, options: BuildOptions) -> Result<()> {
     let base_dir = Path::new(ACPI_TABLES_DIR);
-    let ref_path= base_dir.join(ref_file);
+    let ref_path = base_dir.join(ref_file);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -47,7 +46,12 @@ pub fn verify_acpi_table(ref_file: &str, options: BuildOptions) -> Result<()> {
     let _ = std::fs::remove_file(&temp_path);
     let _ = std::fs::remove_file(temp_path.with_extension("aml"));
 
-    anyhow::ensure!(ref_hash == temp_hash, "Hashes mismatch, ref: {}, temp: {}", ref_hash, temp_hash);
+    anyhow::ensure!(
+        ref_hash == temp_hash,
+        "Hashes mismatch, ref: {}, temp: {}",
+        ref_hash,
+        temp_hash
+    );
     Ok(())
 }
 
@@ -94,7 +98,6 @@ fn test_2c_8g() {
     verify_acpi_table("acpi_tables-2cpu-8g.bin", options).unwrap();
 }
 
-
 #[test]
 fn test_3c_8g() {
     let options = BuildOptions {
@@ -106,7 +109,6 @@ fn test_3c_8g() {
     verify_acpi_table("acpi_tables-3cpu-8g.bin", options).unwrap();
 }
 
-
 #[test]
 fn test_4c_64g() {
     let options = BuildOptions {
@@ -117,7 +119,6 @@ fn test_4c_64g() {
     };
     verify_acpi_table("acpi_tables-4cpu-64g.bin", options).unwrap();
 }
-
 
 #[test]
 fn test_4c_96g() {
@@ -173,7 +174,6 @@ fn test_4c_512g() {
     };
     verify_acpi_table("acpi_tables-4cpu-512g.bin", options).unwrap();
 }
-
 
 #[test]
 fn test_4c_768g() {

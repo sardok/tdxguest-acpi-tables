@@ -92,7 +92,7 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
         serial,
         pci_count,
         pcie,
-        keep_dsdt_files
+        keep_dsdt_files,
     } = options;
 
     if cpu_count < 2 {
@@ -171,9 +171,15 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
             "While (((Local0 == One) && (Local3 < 0x02)))"
         };
         let cscn_replacement = if is_legacy {
-            format!("While (LAnd (LEqual (Local0, One), LLess (Local3, 0x{:02X})))", cpu_count)
+            format!(
+                "While (LAnd (LEqual (Local0, One), LLess (Local3, 0x{:02X})))",
+                cpu_count
+            )
         } else {
-            format!("While (((Local0 == One) && (Local3 < 0x{:02X})))", cpu_count)
+            format!(
+                "While (((Local0 == One) && (Local3 < 0x{:02X})))",
+                cpu_count
+            )
         };
 
         if !content.contains(cscn_pattern) {
@@ -206,11 +212,13 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
         content = content.replace(ctfy_pattern, &ctfy_replacement);
 
         // 3. Add extra Processor blocks after C001
-        let proc_pattern = "COST (One, Arg0, Arg1, Arg2)\n                }\n            }\n        }";
+        let proc_pattern =
+            "COST (One, Arg0, Arg1, Arg2)\n                }\n            }\n        }";
         if !content.contains(proc_pattern) {
             anyhow::bail!("Failed to find Processor C001 end pattern in DSL file");
         }
-        let mut proc_replacement = String::from("COST (One, Arg0, Arg1, Arg2)\n                }\n            }\n");
+        let mut proc_replacement =
+            String::from("COST (One, Arg0, Arg1, Arg2)\n                }\n            }\n");
         for i in 2..cpu_count {
             let name = format!("C{:03X}", i);
             let hex_val = format!("0x{:02X}", i);
@@ -264,14 +272,18 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
     let pci64_len_pattern = "0x0000000800000000, // Length";
     let pci64_len_replacement = format!("0x{:016X}, // Length", pci64_len);
 
-    if !content.contains(pci64_min_pattern) || !content.contains(pci64_max_pattern) || !content.contains(pci64_len_pattern) {
+    if !content.contains(pci64_min_pattern)
+        || !content.contains(pci64_max_pattern)
+        || !content.contains(pci64_len_pattern)
+    {
         anyhow::bail!("Failed to find QWordMemory PCI64 constants in DSL file");
     }
     content = content.replace(pci64_min_pattern, &pci64_min_replacement);
     content = content.replace(pci64_max_pattern, &pci64_max_replacement);
     content = content.replace(pci64_len_pattern, &pci64_len_replacement);
 
-    let mut asl_file = NamedTempFile::with_suffix(".asl").context("failed to crete temp asl file")?;
+    let mut asl_file =
+        NamedTempFile::with_suffix(".asl").context("failed to crete temp asl file")?;
     if keep_dsdt_files {
         asl_file.disable_cleanup(true);
     }
@@ -282,8 +294,8 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
         .with_context(|| format!("Failed to write {}", asl_file.path().display()))?;
 
     // Call iasl compiler to compile the ASL file with -oa (optimizations disabled)
-    let mut aml_file = NamedTempFile::with_suffix(".aml")
-        .context("Failed to create temp aml file")?;
+    let mut aml_file =
+        NamedTempFile::with_suffix(".aml").context("Failed to create temp aml file")?;
     if keep_dsdt_files {
         aml_file.disable_cleanup(true);
     }
@@ -305,20 +317,19 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
     }
 
     // Read the compiled AML table
-    let mut aml_bytes = fs::read(aml_file.path())
-        .context("Failed to read AML file")?;
+    let mut aml_bytes = fs::read(aml_file.path()).context("Failed to read AML file")?;
 
     if aml_bytes.len() >= 36 {
         let mut header = [
             b'D', b'S', b'D', b'T', // Signature
             0x00, 0x00, 0x00, 0x00, // Length (placeholder)
-            0x01,                   // Revision
-            0x00,                   // Checksum (placeholder)
+            0x01, // Revision
+            0x00, // Checksum (placeholder)
             b'B', b'O', b'C', b'H', b'S', b' ', // OEM ID
             b'B', b'X', b'P', b'C', b' ', b' ', b' ', b' ', // OEM Table ID
             0x01, 0x00, 0x00, 0x00, // OEM Revision
             b'B', b'X', b'P', b'C', // Creator ID
-            0x01, 0x00, 0x00, 0x00  // Creator Revision
+            0x01, 0x00, 0x00, 0x00, // Creator Revision
         ];
 
         // 1. Update the Length in the header
@@ -332,8 +343,12 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
         aml_bytes[9] = 0;
 
         // 4. Save the patched file
-        fs::write(&aml_file.path(), &aml_bytes)
-            .with_context(|| format!("Failed to write patched AML file: {}", aml_file.path().display()))?;
+        fs::write(&aml_file.path(), &aml_bytes).with_context(|| {
+            format!(
+                "Failed to write patched AML file: {}",
+                aml_file.path().display()
+            )
+        })?;
     }
 
     Ok(aml_file)
