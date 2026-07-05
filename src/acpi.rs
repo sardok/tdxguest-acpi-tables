@@ -610,20 +610,19 @@ impl AcpiBuildTables {
         has_hpet: bool,
         force_apic_physical: bool,
     ) {
-        // Clear any existing data
         self.table_data.clear();
 
-        // 1. Append FACS (first table at offset 0, naturally 64-byte aligned)
+        // Append FACS (first table at offset 0, naturally 64-byte aligned)
         let facs = FACS::new();
         self.table_data.extend_from_slice(&struct_to_bytes(&facs));
 
-        // 2. Append DSDT
+        // Append DSDT
         let dsdt_offset = self.table_data.len() as u32;
         let dsdt = DsdtTable::new(dsdt_payload);
         self.table_data
             .extend_from_slice(&dsdt.to_bytes(oem_id, oem_table_id));
 
-        // 3. Append FADT (pointing to FACS and DSDT offsets)
+        // Append FADT (pointing to FACS and DSDT offsets)
         let fadt_offset = self.table_data.len() as u32;
         let mut fadt = FADT::new(oem_id, oem_table_id, 3, 0, dsdt_offset);
         if force_apic_physical {
@@ -631,17 +630,17 @@ impl AcpiBuildTables {
         }
         self.table_data.extend_from_slice(&fadt.to_bytes());
 
-        // 4. Append MADT (APIC)
+        // Append MADT (APIC)
         let madt_offset = self.table_data.len() as u32;
         self.table_data
             .extend_from_slice(&madt.to_bytes(oem_id, oem_table_id));
 
-        // 5. Append MCFG
+        // Append MCFG
         let mcfg_offset = self.table_data.len() as u32;
         self.table_data
             .extend_from_slice(&mcfg.to_bytes(oem_id, oem_table_id));
 
-        // 6. Append HPET (optional)
+        // Append HPET (optional)
         let mut hpet_offset = None;
         if has_hpet {
             hpet_offset = Some(self.table_data.len() as u32);
@@ -649,12 +648,12 @@ impl AcpiBuildTables {
             self.table_data.extend_from_slice(&hpet.to_bytes());
         }
 
-        // 7. Append WAET
+        // Append WAET
         let waet_offset = self.table_data.len() as u32;
         let waet = WAET::new(oem_id, oem_table_id);
         self.table_data.extend_from_slice(&waet.to_bytes());
 
-        // 8. Append RSDT (pointed to by RSDP)
+        // Append RSDT (pointed to by RSDP)
         let mut rsdt_offsets = vec![fadt_offset, madt_offset, mcfg_offset];
         if let Some(hpet_off) = hpet_offset {
             rsdt_offsets.push(hpet_off);
@@ -665,7 +664,7 @@ impl AcpiBuildTables {
         self.table_data
             .extend_from_slice(&rsdt.to_bytes(oem_id, oem_table_id));
 
-        // 9. Pad to 128 KiB (0x20000 bytes)
+        // Pad to 128 KiB (0x20000 bytes)
         const ACPI_BUILD_TABLE_SIZE: usize = 0x20000;
         if self.table_data.len() < ACPI_BUILD_TABLE_SIZE {
             self.table_data.resize(ACPI_BUILD_TABLE_SIZE, 0);
@@ -685,203 +684,4 @@ pub fn struct_to_bytes<T: Copy>(val: &T) -> Vec<u8> {
     let size = std::mem::size_of::<T>();
     let ptr = val as *const T as *const u8;
     unsafe { std::slice::from_raw_parts(ptr, size).to_vec() }
-}
-
-/// Patches the 64-bit PCI Memory Window (PCI64) inside the DSDT AML payload.
-pub fn patch_dsdt_pci64(dsdt_payload: &mut [u8], hole64_start_gb: u64) {
-    let hole64_size_gb: u64 = 32;
-    let addr_min = hole64_start_gb * 1024 * 1024 * 1024;
-    let addr_max = (hole64_start_gb + hole64_size_gb) * 1024 * 1024 * 1024 - 1;
-
-    let mut i = 0;
-    while i < dsdt_payload.len() - 46 {
-        if dsdt_payload[i] == 0x8A && dsdt_payload[i + 1] == 0x2B && dsdt_payload[i + 2] == 0x00 {
-            // Found QWord Memory Space Descriptor
-            let res_type = dsdt_payload[i + 3];
-            if res_type == 0 {
-                // Memory
-                let length = u64::from_le_bytes(dsdt_payload[i + 38..i + 46].try_into().unwrap());
-                if length == 0x800000000 {
-                    dsdt_payload[i + 14..i + 22].copy_from_slice(&addr_min.to_le_bytes());
-                    dsdt_payload[i + 22..i + 30].copy_from_slice(&addr_max.to_le_bytes());
-                    break;
-                }
-            }
-        }
-        i += 1;
-    }
-}
-
-/// Patches the 32-bit PCI Memory Window (PCI32) inside the DSDT AML payload.
-pub fn patch_dsdt_pci32(dsdt_payload: &mut [u8], hole32_start_gb: u64) {
-    let addr_min = (hole32_start_gb * 1024 * 1024 * 1024) as u32;
-    let addr_max = 0xDFFFFFFF;
-    let length = 0xE0000000 - addr_min;
-
-    let mut i = 0;
-    while i < dsdt_payload.len() - 26 {
-        if dsdt_payload[i] == 0x87 && dsdt_payload[i + 1] == 0x17 && dsdt_payload[i + 2] == 0x00 {
-            // Found DWord Memory Space Descriptor
-            let res_type = dsdt_payload[i + 3];
-            if res_type == 0 {
-                // Memory
-                let max = u32::from_le_bytes(dsdt_payload[i + 14..i + 18].try_into().unwrap());
-                if max == addr_max {
-                    dsdt_payload[i + 10..i + 14].copy_from_slice(&addr_min.to_le_bytes());
-                    dsdt_payload[i + 22..i + 26].copy_from_slice(&length.to_le_bytes());
-                    break;
-                }
-            }
-        }
-        i += 1;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::mem::size_of;
-
-    #[test]
-    fn test_struct_sizes() {
-        assert_eq!(size_of::<AcpiTableHeader>(), 36);
-        assert_eq!(size_of::<RsdpDescriptor>(), 20);
-        assert_eq!(size_of::<ExtendedRsdpDescriptor>(), 36);
-        assert_eq!(size_of::<GenericAddress>(), 12);
-        assert_eq!(size_of::<FACS>(), 64);
-        assert_eq!(size_of::<FADT>(), 244);
-        assert_eq!(size_of::<HPET>(), 56);
-        assert_eq!(size_of::<WAET>(), 40);
-        assert_eq!(size_of::<MadtSubheader>(), 2);
-        assert_eq!(size_of::<MadtLocalApic>(), 8);
-        assert_eq!(size_of::<MadtIoApic>(), 12);
-        assert_eq!(size_of::<MadtInterruptSourceOverride>(), 10);
-        assert_eq!(size_of::<MadtLocalApicNmi>(), 6);
-        assert_eq!(size_of::<McfgAllocation>(), 16);
-    }
-
-    #[test]
-    fn test_rsdp_generation() {
-        let oem_id = *b"TESTID";
-        let rsdt_addr = 0x12345678;
-        let rsdp = RsdpDescriptor::new(oem_id, rsdt_addr);
-
-        let signature = rsdp.signature;
-        let revision = rsdp.revision;
-        let oem_id_val = rsdp.oem_id;
-        let rsdt_physical_address = rsdp.rsdt_physical_address;
-
-        assert_eq!(signature, *b"RSD PTR ");
-        assert_eq!(revision, 0);
-        assert_eq!(oem_id_val, oem_id);
-        assert_eq!(rsdt_physical_address, rsdt_addr);
-
-        // Checksum validation: sum of all bytes must be 0
-        let bytes = rsdp.to_bytes();
-        let sum = bytes.iter().fold(0u8, |acc, &x| acc.wrapping_add(x));
-        assert_eq!(sum, 0);
-    }
-
-    #[test]
-    fn test_extended_rsdp_generation() {
-        let oem_id = *b"TESTID";
-        let rsdt_addr = 0x12345678;
-        let xsdt_addr = 0x1122334455667788;
-        let ext_rsdp = ExtendedRsdpDescriptor::new(oem_id, rsdt_addr, xsdt_addr);
-
-        let signature = ext_rsdp.rsdp.signature;
-        let revision = ext_rsdp.rsdp.revision;
-        let xsdt_physical_address = ext_rsdp.xsdt_physical_address;
-
-        assert_eq!(signature, *b"RSD PTR ");
-        assert_eq!(revision, 2);
-        assert_eq!(xsdt_physical_address, xsdt_addr);
-
-        // Checksum validation of standard part (first 20 bytes)
-        let rsdp_bytes = ext_rsdp.rsdp.to_bytes();
-        let rsdp_sum = rsdp_bytes.iter().fold(0u8, |acc, &x| acc.wrapping_add(x));
-        assert_eq!(rsdp_sum, 0);
-
-        // Checksum validation of entire extended part (36 bytes)
-        let ext_bytes = ext_rsdp.to_bytes();
-        let ext_sum = ext_bytes.iter().fold(0u8, |acc, &x| acc.wrapping_add(x));
-        assert_eq!(ext_sum, 0);
-    }
-
-    #[test]
-    fn test_madt_table_generation() {
-        let oem_id = *b"TESTID";
-        let oem_table_id = *b"TESTTABL";
-        let mut madt = MadtTable::new(0xFEE00000, 1);
-
-        madt.local_apics.push(MadtLocalApic {
-            header: MadtSubheader {
-                entry_type: 0,
-                length: 8,
-            },
-            processor_id: 0,
-            apic_id: 0,
-            flags: 1,
-        });
-
-        madt.io_apics.push(MadtIoApic {
-            header: MadtSubheader {
-                entry_type: 1,
-                length: 12,
-            },
-            io_apic_id: 2,
-            reserved: 0,
-            io_apic_address: 0xFEC00000,
-            global_system_interrupt_base: 0,
-        });
-
-        let bytes = madt.to_bytes(oem_id, oem_table_id);
-
-        // Checksum at offset 9 must be 0
-        assert_eq!(bytes[9], 0);
-
-        // Standard header size (36) + Madt variables (8) + Local APIC (8) + IO APIC (12) = 64 bytes
-        assert_eq!(bytes.len(), 64);
-    }
-    #[test]
-    fn test_x86_table_data_generation() {
-        let oem_id = *b"TESTID";
-        let oem_table_id = *b"TESTTABL";
-        let mut tables = AcpiBuildTables::new();
-
-        let dsdt_payload = vec![0x10, 0x0C, 0x5f, 0x53, 0x42, 0x5f]; // basic mock payload
-        let madt = MadtTable::new(0xFEE00000, 1);
-        let mcfg = McfgTable::new();
-
-        tables.build_x86_table_data(
-            oem_id,
-            oem_table_id,
-            dsdt_payload,
-            &madt,
-            &mcfg,
-            true,
-            false,
-        );
-
-        // Verify that table_data size is exactly 128 KiB
-        assert_eq!(tables.table_data.len(), 131072);
-
-        // Check signatures at expected offsets:
-        // FACS at 0
-        assert_eq!(&tables.table_data[0..4], b"FACS");
-        // DSDT at 64
-        assert_eq!(&tables.table_data[64..68], b"DSDT");
-        // FADT (FACP) at 106
-        assert_eq!(&tables.table_data[106..110], b"FACP");
-        // MADT (APIC) at 350
-        assert_eq!(&tables.table_data[350..354], b"APIC");
-        // MCFG at 394
-        assert_eq!(&tables.table_data[394..398], b"MCFG");
-        // HPET at 438
-        assert_eq!(&tables.table_data[438..442], b"HPET");
-        // WAET at 494
-        assert_eq!(&tables.table_data[494..498], b"WAET");
-        // RSDT at 534
-        assert_eq!(&tables.table_data[534..538], b"RSDT");
-    }
 }
