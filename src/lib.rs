@@ -21,6 +21,8 @@ pub struct BuildOptions {
     pub pci_count: usize,
     pub pcie: bool,
     pub keep_dsdt_files: bool,
+    pub nvram_gb: u64,
+    pub pci64_size_mb: u64,
 }
 
 pub fn build(output_path: &Path, options: BuildOptions) -> Result<()> {

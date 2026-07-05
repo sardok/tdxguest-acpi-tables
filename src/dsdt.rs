@@ -63,6 +63,47 @@ const PCIE_PORT_DEVICE_BLOCK: &str = r#"            Device (S10)
                 }
             }"#;
 
+const PCIE_PORT_DEVICE_PASSTHROUGH_BLOCK: &str = r#"
+            Device (S10)
+            {
+                Name (_ADR, 0x00020000)  // _ADR: Address
+                Device (S00)
+                {
+                    Name (_ADR, Zero)  // _ADR: Address
+                }
+
+                Name (BSEL, Zero)
+                Scope (S00)
+                {
+                    Name (ASUN, Zero)
+                    Method (_DSM, 4, Serialized)  // _DSM: Device-Specific Method
+                    {
+                        Store (Package (0x02)
+                            {
+                                Zero,
+                                Zero
+                            }, Local0)
+                        Store (BSEL, Index (Local0, Zero))
+                        Store (ASUN, Index (Local0, One))
+                        Return (PDSM (Arg0, Arg1, Arg2, Arg3, Local0))
+                    }
+
+                    Name (_SUN, Zero)  // _SUN: Slot User Number
+                    Method (_EJ0, 1, NotSerialized)  // _EJx: Eject Device, x=0-9
+                    {
+                        PCEJ (BSEL, _SUN)
+                    }
+                }
+
+                Method (DVNT, 2, NotSerialized)
+                {
+                    If (And (Arg0, One))
+                    {
+                        Notify (S00, Arg1)
+                    }
+                }
+            }"#;
+
 const PCIE_PCNT_BLOCK: &str = r#"    Scope (\_SB.PCI0)
     {
         Scope (S10)
@@ -93,6 +134,8 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
         pci_count,
         pcie,
         keep_dsdt_files,
+        nvram_gb,
+        pci64_size_mb,
     } = options;
 
     if cpu_count < 2 {
@@ -127,7 +170,12 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
 
         for i in 1..=total_pci {
             if pcie && i == 2 {
-                pci_devices.push_str(&format!("\n{}", PCIE_PORT_DEVICE_BLOCK));
+                let block = if nvram_gb > 0 || pci64_size_mb > 0 {
+                    PCIE_PORT_DEVICE_PASSTHROUGH_BLOCK
+                } else {
+                    PCIE_PORT_DEVICE_BLOCK
+                };
+                pci_devices.push_str(&format!("\n{}", block));
             } else {
                 let dev_fn = i << 3;
                 let name = format!("S{:02X}", dev_fn);
@@ -164,7 +212,7 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
     if cpu_count > 2 {
         let is_legacy = content.contains("LEqual (Arg0, One)");
 
-        // 1. Update the CSCN scan limit
+        // Update the CSCN scan limit
         let cscn_pattern = if is_legacy {
             "While (LAnd (LEqual (Local0, One), LLess (Local3, 0x02)))"
         } else {
@@ -235,13 +283,15 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
     let below_4g_mem_gb = if mem_size_gb >= 3 { 2 } else { mem_size_gb };
     let above_4g_mem_gb = mem_size_gb - below_4g_mem_gb;
     let hole32_start_gb = below_4g_mem_gb;
-    let hole64_start_gb = if pci_count > 0 || pcie {
+    let hole64_start_gb = if nvram_gb > 0 {
+        nvram_gb
+    } else if pci_count > 0 || pcie {
         56 * 1024 // 56 TB (TDX shared memory boundary)
     } else {
         4 + above_4g_mem_gb
     };
 
-    // 1. Patch PCI32 (DWordMemory) range minimum and length
+    // Patch PCI32 (DWordMemory) range minimum and length
     let pci32_min = (hole32_start_gb * 1024 * 1024 * 1024) as u32;
     let pci32_len = 0xE0000000 - pci32_min;
 
@@ -256,13 +306,14 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
     content = content.replace(pci32_min_pattern, &pci32_min_replacement);
     content = content.replace(pci32_len_pattern, &pci32_len_replacement);
 
-    // 2. Patch PCI64 (QWordMemory) range minimum, maximum, and length
+    // Patch PCI64 (QWordMemory) range minimum, maximum, and length
     let pci64_min = hole64_start_gb * 1024 * 1024 * 1024;
-    let pci64_len = if pcie {
-        32 * 1024 * 1024 * 1024 + 16 * 1024 // 32 GB + 16 KB
+    let pci64_len_base = if pci64_size_mb > 0 {
+        pci64_size_mb * 1024 * 1024
     } else {
-        32 * 1024 * 1024 * 1024 // 32 GB
+        32 * 1024 * 1024 * 1024
     };
+    let pci64_len = pci64_len_base + if pcie { 16 * 1024 } else { 0 };
     let pci64_max = pci64_min + pci64_len - 1;
 
     let pci64_min_pattern = "0x0000000280000000, // Range Minimum";
@@ -289,11 +340,9 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
     }
     info!("ASL file path: {}", asl_file.path().display());
 
-    // let output_filename = format!("dsdt_modified_{}cpu.dsl", cpu_count);
     fs::write(asl_file.path(), &content)
         .with_context(|| format!("Failed to write {}", asl_file.path().display()))?;
 
-    // Call iasl compiler to compile the ASL file with -oa (optimizations disabled)
     let mut aml_file =
         NamedTempFile::with_suffix(".aml").context("Failed to create temp aml file")?;
     if keep_dsdt_files {
@@ -301,6 +350,7 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
     }
     info!("AML file path: {}", aml_file.path().display());
 
+    // Call iasl compiler to compile the ASL file with -oa (optimizations disabled)
     let output = Command::new("iasl")
         .arg("-oa")
         .arg("-p")
@@ -332,17 +382,17 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
             0x01, 0x00, 0x00, 0x00, // Creator Revision
         ];
 
-        // 1. Update the Length in the header
+        // Update the Length in the header
         let file_len = aml_bytes.len() as u32;
         header[4..8].copy_from_slice(&file_len.to_le_bytes());
 
-        // 2. Overwrite the first 36 bytes of the file with the template header
+        // Overwrite the first 36 bytes of the file with the template header
         aml_bytes[0..36].copy_from_slice(&header);
 
-        // 3. Leave Checksum field as 0x00 (User requested to keep DSDT checksum 0x00 for byte-to-byte identity)
+        // Qemu sets checksum to 0x00, it is calculated and set after boot
         aml_bytes[9] = 0;
 
-        // 4. Save the patched file
+        // Save the patched file
         fs::write(&aml_file.path(), &aml_bytes).with_context(|| {
             format!(
                 "Failed to write patched AML file: {}",

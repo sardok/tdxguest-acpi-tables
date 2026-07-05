@@ -47,6 +47,24 @@ struct Args {
     #[arg(long)]
     pcie: bool,
 
+    /// NVRAM size pass via fw_cfg to qemu when GPU passthrough is enabled.
+    #[arg(long, default_value_t = 0)]
+    nvram_gb: u64,
+
+    /// BAR regions of pcie device that is provided as passthrough.
+    ///
+    /// As an example, if the following H100 GPU is passed (capture from lspci output)
+    ///
+    /// 17:00.0 3D controller: NVIDIA Corporation GH100 [H100L 94GB] (rev a1)
+    ///     Region 0: Memory at 21e042000000 (64-bit, prefetchable) [size=16M]
+    ///     Region 2: Memory at 21a000000000 (64-bit, prefetchable) [size=128G]
+    ///     Region 4: Memory at 21e040000000 (64-bit, prefetchable) [size=32M]
+    ///
+    /// Then it should be sum of all memory region sizes such as 128 × 1024 + 16 + 32 = 131120
+    #[arg(long, default_value_t = 0)]
+    pci64_size_mb: u64,
+
+    /// Keep the temporarily created aml & asl file for debugging purposes.
     #[arg(long)]
     keep_dsdt_files: bool,
 }
@@ -60,6 +78,8 @@ impl From<&Args> for BuildOptions {
             pci_count: args.pci.unwrap_or(0),
             pcie: args.pcie,
             keep_dsdt_files: args.keep_dsdt_files,
+            nvram_gb: args.nvram_gb,
+            pci64_size_mb: args.pci64_size_mb,
         }
     }
 }

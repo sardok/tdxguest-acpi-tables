@@ -6,7 +6,7 @@ use anyhow::Result;
 use sha2::{Digest, Sha256};
 use tdxguest_acpi_tables::BuildOptions;
 
-const ACPI_TABLES_DIR: &str = "tests/acpi_tables";
+const ACPI_TABLES_DIR: &str = "tests/qemu_10_2_acpi_tables";
 
 pub fn compute_file_sha256(path: &Path) -> Result<String, std::io::Error> {
     let mut file = File::open(path)?;
@@ -191,6 +191,9 @@ fn test_12c_16g_gpu_fw() {
     let options = BuildOptions {
         cpu_count: 12,
         mem_size_gb: 16,
+        pcie: true,
+        nvram_gb: 256,
+        pci64_size_mb: 131120,
         ..Default::default()
     };
     verify_acpi_table("acpi_tables-12c-16g-gpu-fw.bin", options).unwrap();
@@ -201,6 +204,9 @@ fn test_12c_16g_gpu_fw_512g() {
     let options = BuildOptions {
         cpu_count: 12,
         mem_size_gb: 16,
+        pcie: true,
+        nvram_gb: 512,
+        pci64_size_mb: 131120,
         ..Default::default()
     };
     verify_acpi_table("acpi_tables-12c-16g-gpu-fw512g.bin", options).unwrap();
@@ -211,6 +217,8 @@ fn test_12c_16g_gpu_nofw() {
     let options = BuildOptions {
         cpu_count: 12,
         mem_size_gb: 16,
+        pcie: true,
+        pci64_size_mb: 131120,
         ..Default::default()
     };
     verify_acpi_table("acpi_tables-12c-16g-gpu-nofw.bin", options).unwrap();
