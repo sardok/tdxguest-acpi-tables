@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, Result};
@@ -7,6 +6,8 @@ use log::{error, info};
 use tempfile::NamedTempFile;
 
 use crate::BuildOptions;
+
+const DSL_TEMPLATE: &str = include_str!("../asl/2cpu-dsdt.dsl");
 
 const COM1_DEVICE_BLOCK: &str = "\
                 Device (COM1)
@@ -142,13 +143,7 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
         anyhow::bail!("CPU count cannot be lower than 2");
     }
 
-    let dsl_path = "asl/2cpu-dsdt.dsl";
-    if !Path::new(dsl_path).exists() {
-        anyhow::bail!("Required file '{}' not found in workspace", dsl_path);
-    }
-
-    let mut content = fs::read_to_string(dsl_path)
-        .map_err(|e| anyhow::anyhow!("Failed to read '{}': {}", dsl_path, e))?;
+    let mut content = DSL_TEMPLATE.to_owned();
 
     // Normalize line endings to LF (\n)
     content = content.replace("\r\n", "\n");
