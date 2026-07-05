@@ -1,9 +1,13 @@
-pub mod acpi;
-pub mod dsdt;
-
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
+
+use anyhow::{Context, Result};
+use log::info;
+
+pub mod acpi;
+pub mod dsdt;
+
 use acpi::{
     AcpiBuildTables, MadtInterruptSourceOverride, MadtIoApic, MadtLocalApic, MadtLocalApicNmi,
     MadtSubheader, MadtTable, McfgAllocation, McfgTable,
@@ -19,16 +23,16 @@ pub struct BuildOptions {
     pub keep_dsdt_files: bool,
 }
 
-pub fn build(output_path: &Path, options: BuildOptions) -> Result<(), String> {
+pub fn build(output_path: &Path, options: BuildOptions) -> Result<()> {
     // 1. Generate and compile the DSDT using dsdt module
     let aml_file = dsdt::generate_modified_dsdt_dsl(options)?;
 
     // 2. Load the compiled DSDT AML table
     let dsdt_content_compiled = std::fs::read(&aml_file.path())
-        .map_err(|e| format!("Failed to read generated DSDT AML '{}': {}", aml_file.path().display(), e))?;
+        .with_context(|| format!("Failed to read DSDT AML {}", aml_file.path().display()))?;
 
     if dsdt_content_compiled.len() < 36 || &dsdt_content_compiled[0..4] != b"DSDT" {
-        return Err("Generated DSDT AML is invalid".to_string());
+        anyhow::bail!("Generated DSDT AML is invalid");
     }
 
     let dsdt_payload_compiled = dsdt_content_compiled[36..].to_vec();
@@ -155,26 +159,16 @@ pub fn build(output_path: &Path, options: BuildOptions) -> Result<(), String> {
     );
 
     let mut file = File::create(output_path)
-        .map_err(|e| format!("Failed to create file '{}': {}", output_path.display(), e))?;
+        .with_context(|| format!("Failed to create {}", output_path.display()))?;
 
     file.write_all(&tables.table_data)
-        .map_err(|e| format!("Failed to write ACPI tables: {}", e))?;
+        .context("Failed to write ACPI tables")?;
 
-    // 5. Write the compiled DSDT AML table as a standalone file (e.g. test.aml)
-    let aml_output_path = output_path.with_extension("aml");
-    std::fs::write(&aml_output_path, &dsdt_content_compiled)
-        .map_err(|e| format!("Failed to write DSDT AML file '{}': {}", aml_output_path.display(), e))?;
-
-    println!(
+    info!(
         "Successfully dumped ACPI tables ({} bytes) with {} CPU(s) to {}",
         tables.table_data.len(),
         options.cpu_count,
         output_path.display()
-    );
-    println!(
-        "Successfully dumped compiled DSDT AML ({} bytes) to {}",
-        dsdt_content_compiled.len(),
-        aml_output_path.display()
     );
 
     Ok(())

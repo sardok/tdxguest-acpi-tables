@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use anyhow::{Context, Result};
 use log::{error, info};
 use tempfile::NamedTempFile;
 
@@ -84,7 +85,7 @@ const PCIE_PCNT_BLOCK: &str = r#"    Scope (\_SB.PCI0)
 
 /// Reads 2cpu-dsdt.dsl, duplicates the CPU entries for a given cpu_count (when cpu_count > 2),
 /// and saves the modified DSL file.
-pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile, String> {
+pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile> {
     let BuildOptions {
         cpu_count,
         mem_size_gb,
@@ -95,16 +96,16 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
     } = options;
 
     if cpu_count < 2 {
-        return Err("CPU count cannot be lower than 2".to_string());
+        anyhow::bail!("CPU count cannot be lower than 2");
     }
 
     let dsl_path = "asl/2cpu-dsdt.dsl";
     if !Path::new(dsl_path).exists() {
-        return Err(format!("Required file '{}' not found in workspace", dsl_path));
+        anyhow::bail!("Required file '{}' not found in workspace", dsl_path);
     }
 
     let mut content = fs::read_to_string(dsl_path)
-        .map_err(|e| format!("Failed to read '{}': {}", dsl_path, e))?;
+        .map_err(|e| anyhow::anyhow!("Failed to read '{}': {}", dsl_path, e))?;
 
     // Normalize line endings to LF (\n)
     content = content.replace("\r\n", "\n");
@@ -113,7 +114,7 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
         // Insert COM1 serial device block before RTC device
         let rtc_pattern = "                Device (RTC)";
         if !content.contains(rtc_pattern) {
-            return Err("Failed to find Device (RTC) in DSL file".to_string());
+            anyhow::bail!("Failed to find Device (RTC) in DSL file");
         }
         let com1_replacement = format!("{}{}", COM1_DEVICE_BLOCK, rtc_pattern);
         content = content.replace(rtc_pattern, &com1_replacement);
@@ -140,7 +141,7 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
 
         let s00_pattern = "            Device (S00)\n            {\n                Name (_ADR, Zero)  // _ADR: Address\n            }";
         if !content.contains(s00_pattern) {
-            return Err("Failed to find Device (S00) in DSL file".to_string());
+            anyhow::bail!("Failed to find Device (S00) in DSL file");
         }
         let pci_replacement = format!("{}{}", s00_pattern, pci_devices);
         content = content.replace(s00_pattern, &pci_replacement);
@@ -151,7 +152,7 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
         // and insert PCIE_PCNT_BLOCK right before it to preserve correct definition order.
         let gpe_e01_pattern = "    Scope (_GPE)\n    {\n        Method (_E01, 0, NotSerialized)  // _Exx: Edge-Triggered GPE, xx=0x00-0xFF\n        {\n        }\n    }";
         if !content.contains(gpe_e01_pattern) {
-            return Err("Failed to find _E01 GPE method in DSL file".to_string());
+            anyhow::bail!("Failed to find _E01 GPE method in DSL file");
         }
 
         let gpe_e01_replacement = "    Scope (_GPE)\n    {\n        Method (_E01, 0, NotSerialized)  // _Exx: Edge-Triggered GPE, xx=0x00-0xFF\n        {\n            Acquire (\\_SB.PCI0.BLCK, 0xFFFF)\n            \\_SB.PCI0.PCNT ()\n            Release (\\_SB.PCI0.BLCK)\n        }\n    }";
@@ -176,14 +177,14 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
         };
 
         if !content.contains(cscn_pattern) {
-            return Err("Failed to find CSCN while loop pattern in DSL file".to_string());
+            anyhow::bail!("Failed to find CSCN while loop pattern in DSL file");
         }
         content = content.replace(cscn_pattern, &cscn_replacement);
 
         // 2. Add extra If blocks inside CTFY method
         let ctfy_pattern = "Notify (C001, Arg1)\n                }\n            }";
         if !content.contains(ctfy_pattern) {
-            return Err("Failed to find CTFY method end pattern in DSL file".to_string());
+            anyhow::bail!("Failed to find CTFY method end pattern in DSL file");
         }
         let mut ctfy_replacement = String::from("Notify (C001, Arg1)\n                }\n");
         for i in 2..cpu_count {
@@ -207,7 +208,7 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
         // 3. Add extra Processor blocks after C001
         let proc_pattern = "COST (One, Arg0, Arg1, Arg2)\n                }\n            }\n        }";
         if !content.contains(proc_pattern) {
-            return Err("Failed to find Processor C001 end pattern in DSL file".to_string());
+            anyhow::bail!("Failed to find Processor C001 end pattern in DSL file");
         }
         let mut proc_replacement = String::from("COST (One, Arg0, Arg1, Arg2)\n                }\n            }\n");
         for i in 2..cpu_count {
@@ -242,7 +243,7 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
     let pci32_len_replacement = format!("0x{:08X},         // Length", pci32_len);
 
     if !content.contains(pci32_min_pattern) || !content.contains(pci32_len_pattern) {
-        return Err("Failed to find DWordMemory PCI32 constants in DSL file".to_string());
+        anyhow::bail!("Failed to find DWordMemory PCI32 constants in DSL file");
     }
     content = content.replace(pci32_min_pattern, &pci32_min_replacement);
     content = content.replace(pci32_len_pattern, &pci32_len_replacement);
@@ -264,13 +265,13 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
     let pci64_len_replacement = format!("0x{:016X}, // Length", pci64_len);
 
     if !content.contains(pci64_min_pattern) || !content.contains(pci64_max_pattern) || !content.contains(pci64_len_pattern) {
-        return Err("Failed to find QWordMemory PCI64 constants in DSL file".to_string());
+        anyhow::bail!("Failed to find QWordMemory PCI64 constants in DSL file");
     }
     content = content.replace(pci64_min_pattern, &pci64_min_replacement);
     content = content.replace(pci64_max_pattern, &pci64_max_replacement);
     content = content.replace(pci64_len_pattern, &pci64_len_replacement);
 
-    let mut asl_file = NamedTempFile::with_suffix(".asl").map_err(|err| format!("{}", err))?;
+    let mut asl_file = NamedTempFile::with_suffix(".asl").context("failed to crete temp asl file")?;
     if keep_dsdt_files {
         asl_file.disable_cleanup(true);
     }
@@ -278,11 +279,11 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
 
     // let output_filename = format!("dsdt_modified_{}cpu.dsl", cpu_count);
     fs::write(asl_file.path(), &content)
-        .map_err(|e| format!("Failed to write to '{}': {}", asl_file.path().display(), e))?;
+        .with_context(|| format!("Failed to write {}", asl_file.path().display()))?;
 
-    // Call iasl compiler to compile the DSL file with -oa (optimizations disabled)
-    // let aml_filename = format!("dsdt_modified_{}cpu.aml", cpu_count);
-    let mut aml_file = NamedTempFile::with_suffix(".aml").map_err(|err| err.to_string())?;
+    // Call iasl compiler to compile the ASL file with -oa (optimizations disabled)
+    let mut aml_file = NamedTempFile::with_suffix(".aml")
+        .context("Failed to create temp aml file")?;
     if keep_dsdt_files {
         aml_file.disable_cleanup(true);
     }
@@ -294,18 +295,18 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
         .arg(aml_file.path())
         .arg(asl_file.path())
         .output()
-        .map_err(|err| format!("Failed to run iasl command: {}", err))?;
+        .context("failed to run iasl command")?;
 
     if !output.status.success() {
         error!("iasl command failed");
         error!("stdout: \n{}", String::from_utf8_lossy(&output.stdout));
         error!("stderr: \n{}", String::from_utf8_lossy(&output.stderr));
-        return Err("Failed to run iasl compiler".to_owned());
+        anyhow::bail!("Failed to run iasl compiler.");
     }
 
     // Read the compiled AML table
     let mut aml_bytes = fs::read(aml_file.path())
-        .map_err(|e| format!("Failed to read compiled AML '{}': {}", aml_file.path().display(), e))?;
+        .context("Failed to read AML file")?;
 
     if aml_bytes.len() >= 36 {
         let mut header = [
@@ -332,7 +333,7 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
 
         // 4. Save the patched file
         fs::write(&aml_file.path(), &aml_bytes)
-            .map_err(|e| format!("Failed to write patched AML '{}': {}", aml_file.path().display(), e))?;
+            .with_context(|| format!("Failed to write patched AML file: {}", aml_file.path().display()))?;
     }
 
     Ok(aml_file)
