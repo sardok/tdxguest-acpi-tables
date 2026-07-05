@@ -853,7 +853,7 @@ mod tests {
         let madt = MadtTable::new(0xFEE00000, 1);
         let mcfg = McfgTable::new();
 
-        tables.build_x86_table_data(oem_id, oem_table_id, dsdt_payload, &madt, &mcfg, true);
+        tables.build_x86_table_data(oem_id, oem_table_id, dsdt_payload, &madt, &mcfg, true, false);
 
         // Verify that table_data size is exactly 128 KiB
         assert_eq!(tables.table_data.len(), 131072);

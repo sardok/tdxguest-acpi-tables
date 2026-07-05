@@ -1,5 +1,11 @@
 use std::fs;
 use std::path::Path;
+use std::process::Command;
+
+use log::{error, info};
+use tempfile::NamedTempFile;
+
+use crate::BuildOptions;
 
 const COM1_DEVICE_BLOCK: &str = "\
                 Device (COM1)
@@ -78,7 +84,16 @@ const PCIE_PCNT_BLOCK: &str = r#"    Scope (\_SB.PCI0)
 
 /// Reads 2cpu-dsdt.dsl, duplicates the CPU entries for a given cpu_count (when cpu_count > 2),
 /// and saves the modified DSL file.
-pub fn generate_modified_dsdt_dsl(cpu_count: usize, mem_size_gb: u64, serial: bool, pci_count: usize, pcie: bool) -> Result<String, String> {
+pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile, String> {
+    let BuildOptions {
+        cpu_count,
+        mem_size_gb,
+        serial,
+        pci_count,
+        pcie,
+        keep_dsdt_files
+    } = options;
+
     if cpu_count < 2 {
         return Err("CPU count cannot be lower than 2".to_string());
     }
@@ -255,27 +270,42 @@ pub fn generate_modified_dsdt_dsl(cpu_count: usize, mem_size_gb: u64, serial: bo
     content = content.replace(pci64_max_pattern, &pci64_max_replacement);
     content = content.replace(pci64_len_pattern, &pci64_len_replacement);
 
-    let output_filename = format!("dsdt_modified_{}cpu.dsl", cpu_count);
-    fs::write(&output_filename, &content)
-        .map_err(|e| format!("Failed to write to '{}': {}", output_filename, e))?;
+    let mut asl_file = NamedTempFile::with_suffix(".asl").map_err(|err| format!("{}", err))?;
+    if keep_dsdt_files {
+        asl_file.disable_cleanup(true);
+    }
+    info!("ASL file path: {}", asl_file.path().display());
+
+    // let output_filename = format!("dsdt_modified_{}cpu.dsl", cpu_count);
+    fs::write(asl_file.path(), &content)
+        .map_err(|e| format!("Failed to write to '{}': {}", asl_file.path().display(), e))?;
 
     // Call iasl compiler to compile the DSL file with -oa (optimizations disabled)
-    let aml_filename = format!("dsdt_modified_{}cpu.aml", cpu_count);
-    let status = std::process::Command::new("iasl")
+    // let aml_filename = format!("dsdt_modified_{}cpu.aml", cpu_count);
+    let mut aml_file = NamedTempFile::with_suffix(".aml").map_err(|err| err.to_string())?;
+    if keep_dsdt_files {
+        aml_file.disable_cleanup(true);
+    }
+    info!("AML file path: {}", aml_file.path().display());
+
+    let output = Command::new("iasl")
         .arg("-oa")
         .arg("-p")
-        .arg(&aml_filename)
-        .arg(&output_filename)
-        .status()
-        .map_err(|e| format!("Failed to run iasl compiler: {}", e))?;
+        .arg(aml_file.path())
+        .arg(asl_file.path())
+        .output()
+        .map_err(|err| format!("Failed to run iasl command: {}", err))?;
 
-    if !status.success() {
-        return Err(format!("iasl compilation of '{}' failed", output_filename));
+    if !output.status.success() {
+        error!("iasl command failed");
+        error!("stdout: \n{}", String::from_utf8_lossy(&output.stdout));
+        error!("stderr: \n{}", String::from_utf8_lossy(&output.stderr));
+        return Err("Failed to run iasl compiler".to_owned());
     }
 
     // Read the compiled AML table
-    let mut aml_bytes = fs::read(&aml_filename)
-        .map_err(|e| format!("Failed to read compiled AML '{}': {}", aml_filename, e))?;
+    let mut aml_bytes = fs::read(aml_file.path())
+        .map_err(|e| format!("Failed to read compiled AML '{}': {}", aml_file.path().display(), e))?;
 
     if aml_bytes.len() >= 36 {
         let mut header = [
@@ -301,9 +331,9 @@ pub fn generate_modified_dsdt_dsl(cpu_count: usize, mem_size_gb: u64, serial: bo
         aml_bytes[9] = 0;
 
         // 4. Save the patched file
-        fs::write(&aml_filename, &aml_bytes)
-            .map_err(|e| format!("Failed to write patched AML '{}': {}", aml_filename, e))?;
+        fs::write(&aml_file.path(), &aml_bytes)
+            .map_err(|e| format!("Failed to write patched AML '{}': {}", aml_file.path().display(), e))?;
     }
 
-    Ok(aml_filename)
+    Ok(aml_file)
 }
