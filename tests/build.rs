@@ -245,3 +245,14 @@ fn test_12c_16g_pci() {
     };
     verify_acpi_table("acpi_tables-12c-16g-vsock-pci.bin", options).unwrap();
 }
+
+#[test]
+fn test_12c_16g_pci2() {
+    let options = BuildOptions {
+        cpu_count: 12,
+        mem_size_gb: 16,
+        pci_count: 1,
+        ..Default::default()
+    };
+    verify_acpi_table("acpi_tables-12c-16g-vsock-pci-2.bin", options).unwrap();
+}
