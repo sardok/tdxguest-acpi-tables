@@ -5,6 +5,7 @@ use anyhow::{Context, Result};
 use log::{error, info};
 use tempfile::NamedTempFile;
 
+use crate::acpi::{struct_to_bytes, AcpiTableHeader};
 use crate::BuildOptions;
 
 const DSL_TEMPLATE: &str = include_str!("../asl/2cpu-dsdt.dsl");
@@ -397,4 +398,25 @@ pub fn generate_modified_dsdt_dsl(options: BuildOptions) -> Result<NamedTempFile
     }
 
     Ok(aml_file)
+}
+
+/// DSDT table representation.
+pub struct DsdtTable {
+    pub payload: Vec<u8>,
+}
+
+impl DsdtTable {
+    pub fn new(payload: Vec<u8>) -> Self {
+        Self { payload }
+    }
+
+    pub fn to_bytes(&self, oem_id: [u8; 6], oem_table_id: [u8; 8]) -> Vec<u8> {
+        let mut header = AcpiTableHeader::new(*b"DSDT", 1, oem_id, oem_table_id);
+        header.length = (36 + self.payload.len()) as u32;
+
+        let mut table = struct_to_bytes(&header);
+        table.extend(&self.payload);
+        table[9] = 0;
+        table
+    }
 }

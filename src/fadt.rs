@@ -1,0 +1,137 @@
+use crate::acpi::{struct_to_bytes, AcpiTableHeader, GenericAddress};
+
+/// Fixed ACPI Description Table (FADT).
+#[repr(C, packed)]
+#[derive(Debug, Copy, Clone)]
+pub struct FADT {
+    pub header: AcpiTableHeader,
+    pub firmware_ctrl: u32,
+    pub dsdt: u32,
+    pub reserved: u8,
+    pub preferred_pm_profile: u8,
+    pub sci_int: u16,
+    pub smi_cmd: u32,
+    pub acpi_enable: u8,
+    pub acpi_disable: u8,
+    pub s4bios_req: u8,
+    pub pstate_cnt: u8,
+    pub pm1a_evt_blk: u32,
+    pub pm1b_evt_blk: u32,
+    pub pm1a_cnt_blk: u32,
+    pub pm1b_cnt_blk: u32,
+    pub pm2_cnt_blk: u32,
+    pub pm_tmr_blk: u32,
+    pub gpe0_blk: u32,
+    pub gpe1_blk: u32,
+    pub pm1_evt_len: u8,
+    pub pm1_cnt_len: u8,
+    pub pm2_cnt_len: u8,
+    pub pm_tmr_len: u8,
+    pub gpe0_blk_len: u8,
+    pub gpe1_blk_len: u8,
+    pub gpe1_base: u8,
+    pub cst_cnt: u8,
+    pub p_lvl2_lat: u16,
+    pub p_lvl3_lat: u16,
+    pub flush_size: u16,
+    pub flush_stride: u16,
+    pub duty_offset: u8,
+    pub duty_width: u8,
+    pub day_alrm: u8,
+    pub mon_alrm: u8,
+    pub century: u8,
+    pub iapc_boot_arch: u16,
+    pub reserved2: u8,
+    pub flags: u32,
+    pub reset_reg: GenericAddress,
+    pub reset_value: u8,
+    pub arm_boot_arch: u16,
+    pub minor_version: u8,
+    pub x_firmware_ctrl: u64,
+    pub x_dsdt: u64,
+    pub x_pm1a_evt_blk: GenericAddress,
+    pub x_pm1b_evt_blk: GenericAddress,
+    pub x_pm1a_cnt_blk: GenericAddress,
+    pub x_pm1b_cnt_blk: GenericAddress,
+    pub x_pm2_cnt_blk: GenericAddress,
+    pub x_pm_tmr_blk: GenericAddress,
+    pub x_gpe0_blk: GenericAddress,
+    pub x_gpe1_blk: GenericAddress,
+}
+
+impl FADT {
+    pub fn new(
+        oem_id: [u8; 6],
+        oem_table_id: [u8; 8],
+        revision: u8,
+        facs_offset: u32,
+        dsdt_offset: u32,
+    ) -> Self {
+        let header = AcpiTableHeader::new(*b"FACP", revision, oem_id, oem_table_id);
+
+        let mut fadt = Self {
+            header,
+            firmware_ctrl: facs_offset,
+            dsdt: dsdt_offset,
+            reserved: 1,
+            preferred_pm_profile: 0,
+            sci_int: 9,
+            smi_cmd: 0,
+            acpi_enable: 0,
+            acpi_disable: 0,
+            s4bios_req: 0,
+            pstate_cnt: 0,
+            pm1a_evt_blk: 0x600,
+            pm1b_evt_blk: 0,
+            pm1a_cnt_blk: 0x604,
+            pm1b_cnt_blk: 0,
+            pm2_cnt_blk: 0,
+            pm_tmr_blk: 0x608,
+            gpe0_blk: 0x620,
+            gpe1_blk: 0,
+            pm1_evt_len: 4,
+            pm1_cnt_len: 2,
+            pm2_cnt_len: 0,
+            pm_tmr_len: 4,
+            gpe0_blk_len: 16,
+            gpe1_blk_len: 0,
+            gpe1_base: 0,
+            cst_cnt: 0,
+            p_lvl2_lat: 0xfff,
+            p_lvl3_lat: 0xfff,
+            flush_size: 0,
+            flush_stride: 0,
+            duty_offset: 0,
+            duty_width: 0,
+            day_alrm: 0,
+            mon_alrm: 0,
+            century: 0x32,
+            iapc_boot_arch: 2,
+            reserved2: 0,
+            flags: 0x84a5,
+            reset_reg: GenericAddress::io(0xcf9, 8),
+            reset_value: 15,
+            arm_boot_arch: 0,
+            minor_version: 0,
+            x_firmware_ctrl: facs_offset as u64,
+            x_dsdt: dsdt_offset as u64,
+            x_pm1a_evt_blk: GenericAddress::io(0x600, 32),
+            x_pm1b_evt_blk: GenericAddress::null(),
+            x_pm1a_cnt_blk: GenericAddress::io(0x604, 16),
+            x_pm1b_cnt_blk: GenericAddress::null(),
+            x_pm2_cnt_blk: GenericAddress::null(),
+            x_pm_tmr_blk: GenericAddress::io(0x608, 32),
+            x_gpe0_blk: GenericAddress::io(0x620, 128),
+            x_gpe1_blk: GenericAddress::null(),
+        };
+
+        fadt.header.length = std::mem::size_of::<Self>() as u32;
+        fadt
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = struct_to_bytes(self);
+        bytes[9] = 0;
+        bytes
+    }
+}

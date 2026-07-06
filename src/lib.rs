@@ -7,11 +7,19 @@ use log::info;
 
 pub mod acpi;
 pub mod dsdt;
+pub mod facs;
+pub mod fadt;
+pub mod hpet;
+pub mod madt;
+pub mod mcfg;
+pub mod waet;
 
-use acpi::{
-    AcpiBuildTables, MadtInterruptSourceOverride, MadtIoApic, MadtLocalApic, MadtLocalApicNmi,
-    MadtSubheader, MadtTable, McfgAllocation, McfgTable,
+use acpi::AcpiBuildTables;
+use madt::{
+    MadtInterruptSourceOverride, MadtIoApic, MadtLocalApic, MadtLocalApicNmi, MadtSubheader,
+    MadtTable,
 };
+use mcfg::{McfgAllocation, McfgTable};
 
 #[derive(Clone, Copy, Default, Debug)]
 pub struct BuildOptions {

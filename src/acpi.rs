@@ -1,5 +1,13 @@
 // ACPI specification types and helper structures for table construction.
 
+use crate::dsdt::DsdtTable;
+use crate::facs::FACS;
+use crate::fadt::FADT;
+use crate::hpet::HPET;
+use crate::madt::MadtTable;
+use crate::mcfg::McfgTable;
+use crate::waet::WAET;
+
 /// Standard 36-byte System Description Table Header (SDT).
 /// Every ACPI table starts with this header except for RSDP.
 #[repr(C, packed)]
@@ -162,255 +170,6 @@ impl GenericAddress {
     }
 }
 
-/// Firmware ACPI Control Structure (FACS).
-#[repr(C, packed)]
-#[derive(Debug, Copy, Clone)]
-pub struct FACS {
-    pub signature: [u8; 4], // "FACS"
-    pub length: u32,        // 64
-    pub hardware_signature: u32,
-    pub firmware_waking_vector: u32,
-    pub global_lock: u32,
-    pub flags: u32,
-    pub x_firmware_waking_vector: u64,
-    pub version: u8,
-    pub reserved: [u8; 3],
-    pub ospm_flags: u32,
-    pub reserved2: [u8; 24],
-}
-
-impl FACS {
-    pub fn new() -> Self {
-        Self {
-            signature: *b"FACS",
-            length: 64,
-            hardware_signature: 0,
-            firmware_waking_vector: 0,
-            global_lock: 0,
-            flags: 0,
-            x_firmware_waking_vector: 0,
-            version: 0,
-            reserved: [0; 3],
-            ospm_flags: 0,
-            reserved2: [0; 24],
-        }
-    }
-}
-
-/// Fixed ACPI Description Table (FADT).
-#[repr(C, packed)]
-#[derive(Debug, Copy, Clone)]
-pub struct FADT {
-    pub header: AcpiTableHeader,
-    pub firmware_ctrl: u32,
-    pub dsdt: u32,
-    pub reserved: u8,
-    pub preferred_pm_profile: u8,
-    pub sci_int: u16,
-    pub smi_cmd: u32,
-    pub acpi_enable: u8,
-    pub acpi_disable: u8,
-    pub s4bios_req: u8,
-    pub pstate_cnt: u8,
-    pub pm1a_evt_blk: u32,
-    pub pm1b_evt_blk: u32,
-    pub pm1a_cnt_blk: u32,
-    pub pm1b_cnt_blk: u32,
-    pub pm2_cnt_blk: u32,
-    pub pm_tmr_blk: u32,
-    pub gpe0_blk: u32,
-    pub gpe1_blk: u32,
-    pub pm1_evt_len: u8,
-    pub pm1_cnt_len: u8,
-    pub pm2_cnt_len: u8,
-    pub pm_tmr_len: u8,
-    pub gpe0_blk_len: u8,
-    pub gpe1_blk_len: u8,
-    pub gpe1_base: u8,
-    pub cst_cnt: u8,
-    pub p_lvl2_lat: u16,
-    pub p_lvl3_lat: u16,
-    pub flush_size: u16,
-    pub flush_stride: u16,
-    pub duty_offset: u8,
-    pub duty_width: u8,
-    pub day_alrm: u8,
-    pub mon_alrm: u8,
-    pub century: u8,
-    pub iapc_boot_arch: u16,
-    pub reserved2: u8,
-    pub flags: u32,
-    pub reset_reg: GenericAddress,
-    pub reset_value: u8,
-    pub arm_boot_arch: u16,
-    pub minor_version: u8,
-    pub x_firmware_ctrl: u64,
-    pub x_dsdt: u64,
-    pub x_pm1a_evt_blk: GenericAddress,
-    pub x_pm1b_evt_blk: GenericAddress,
-    pub x_pm1a_cnt_blk: GenericAddress,
-    pub x_pm1b_cnt_blk: GenericAddress,
-    pub x_pm2_cnt_blk: GenericAddress,
-    pub x_pm_tmr_blk: GenericAddress,
-    pub x_gpe0_blk: GenericAddress,
-    pub x_gpe1_blk: GenericAddress,
-}
-
-impl FADT {
-    pub fn new(
-        oem_id: [u8; 6],
-        oem_table_id: [u8; 8],
-        revision: u8,
-        facs_offset: u32,
-        dsdt_offset: u32,
-    ) -> Self {
-        let header = AcpiTableHeader::new(*b"FACP", revision, oem_id, oem_table_id);
-
-        let mut fadt = Self {
-            header,
-            firmware_ctrl: facs_offset,
-            dsdt: dsdt_offset,
-            reserved: 1,
-            preferred_pm_profile: 0,
-            sci_int: 9,
-            smi_cmd: 0,
-            acpi_enable: 0,
-            acpi_disable: 0,
-            s4bios_req: 0,
-            pstate_cnt: 0,
-            pm1a_evt_blk: 0x600,
-            pm1b_evt_blk: 0,
-            pm1a_cnt_blk: 0x604,
-            pm1b_cnt_blk: 0,
-            pm2_cnt_blk: 0,
-            pm_tmr_blk: 0x608,
-            gpe0_blk: 0x620,
-            gpe1_blk: 0,
-            pm1_evt_len: 4,
-            pm1_cnt_len: 2,
-            pm2_cnt_len: 0,
-            pm_tmr_len: 4,
-            gpe0_blk_len: 16,
-            gpe1_blk_len: 0,
-            gpe1_base: 0,
-            cst_cnt: 0,
-            p_lvl2_lat: 0xfff,
-            p_lvl3_lat: 0xfff,
-            flush_size: 0,
-            flush_stride: 0,
-            duty_offset: 0,
-            duty_width: 0,
-            day_alrm: 0,
-            mon_alrm: 0,
-            century: 0x32,
-            iapc_boot_arch: 2,
-            reserved2: 0,
-            flags: 0x84a5,
-            reset_reg: GenericAddress::io(0xcf9, 8),
-            reset_value: 15,
-            arm_boot_arch: 0,
-            minor_version: 0,
-            x_firmware_ctrl: facs_offset as u64,
-            x_dsdt: dsdt_offset as u64,
-            x_pm1a_evt_blk: GenericAddress::io(0x600, 32),
-            x_pm1b_evt_blk: GenericAddress::null(),
-            x_pm1a_cnt_blk: GenericAddress::io(0x604, 16),
-            x_pm1b_cnt_blk: GenericAddress::null(),
-            x_pm2_cnt_blk: GenericAddress::null(),
-            x_pm_tmr_blk: GenericAddress::io(0x608, 32),
-            x_gpe0_blk: GenericAddress::io(0x620, 128),
-            x_gpe1_blk: GenericAddress::null(),
-        };
-
-        fadt.header.length = std::mem::size_of::<Self>() as u32;
-        fadt
-    }
-
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = struct_to_bytes(self);
-        bytes[9] = 0;
-        bytes
-    }
-}
-
-/// High Precision Event Timer Table (HPET).
-#[repr(C, packed)]
-#[derive(Debug, Copy, Clone)]
-pub struct HPET {
-    pub header: AcpiTableHeader,
-    pub event_timer_block_id: u32,
-    pub base_address: GenericAddress,
-    pub hpet_number: u8,
-    pub main_counter_minimum_clock_tick: u16,
-    pub page_protection_and_oem_attribute: u8,
-}
-
-impl HPET {
-    pub fn new(oem_id: [u8; 6], oem_table_id: [u8; 8]) -> Self {
-        let mut hpet = Self {
-            header: AcpiTableHeader::new(*b"HPET", 1, oem_id, oem_table_id),
-            event_timer_block_id: 0x8086a201,
-            base_address: GenericAddress::memory(0xfed00000, 0),
-            hpet_number: 0,
-            main_counter_minimum_clock_tick: 0,
-            page_protection_and_oem_attribute: 0,
-        };
-        hpet.header.length = std::mem::size_of::<Self>() as u32;
-        hpet
-    }
-
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = struct_to_bytes(self);
-        bytes[9] = 0;
-        bytes
-    }
-}
-
-/// Windows ACPI Emulated Devices Table (WAET).
-#[repr(C, packed)]
-#[derive(Debug, Copy, Clone)]
-pub struct WAET {
-    pub header: AcpiTableHeader,
-    pub emulated_device_flags: u32,
-}
-
-impl WAET {
-    pub fn new(oem_id: [u8; 6], oem_table_id: [u8; 8]) -> Self {
-        let mut waet = Self {
-            header: AcpiTableHeader::new(*b"WAET", 1, oem_id, oem_table_id),
-            emulated_device_flags: 2,
-        };
-        waet.header.length = std::mem::size_of::<Self>() as u32;
-        waet
-    }
-
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = struct_to_bytes(self);
-        bytes[9] = 0;
-        bytes
-    }
-}
-
-/// DSDT table representation.
-pub struct DsdtTable {
-    pub payload: Vec<u8>,
-}
-
-impl DsdtTable {
-    pub fn new(payload: Vec<u8>) -> Self {
-        Self { payload }
-    }
-
-    pub fn to_bytes(&self, oem_id: [u8; 6], oem_table_id: [u8; 8]) -> Vec<u8> {
-        let mut header = AcpiTableHeader::new(*b"DSDT", 1, oem_id, oem_table_id);
-        header.length = (36 + self.payload.len()) as u32;
-
-        let mut table = struct_to_bytes(&header);
-        table.extend(&self.payload);
-        table[9] = 0;
-        table
-    }
-}
 
 /// RSDT table representation.
 pub struct RsdtTable {
@@ -430,149 +189,6 @@ impl RsdtTable {
         for &offset in &self.table_offsets {
             table.extend_from_slice(&offset.to_le_bytes());
         }
-        table[9] = 0;
-        table
-    }
-}
-
-/// Subtable header for MADT APIC entries.
-#[repr(C, packed)]
-#[derive(Debug, Copy, Clone)]
-pub struct MadtSubheader {
-    pub entry_type: u8,
-    pub length: u8,
-}
-
-/// Processor Local APIC Entry (Type 0)
-#[repr(C, packed)]
-#[derive(Debug, Copy, Clone)]
-pub struct MadtLocalApic {
-    pub header: MadtSubheader,
-    pub processor_id: u8,
-    pub apic_id: u8,
-    pub flags: u32,
-}
-
-/// I/O APIC Entry (Type 1)
-#[repr(C, packed)]
-#[derive(Debug, Copy, Clone)]
-pub struct MadtIoApic {
-    pub header: MadtSubheader,
-    pub io_apic_id: u8,
-    pub reserved: u8,
-    pub io_apic_address: u32,
-    pub global_system_interrupt_base: u32,
-}
-
-/// Interrupt Source Override Entry (Type 2)
-#[repr(C, packed)]
-#[derive(Debug, Copy, Clone)]
-pub struct MadtInterruptSourceOverride {
-    pub header: MadtSubheader,
-    pub bus: u8,
-    pub source: u8,
-    pub global_system_interrupt: u32,
-    pub flags: u16,
-}
-
-/// Local APIC NMI Entry (Type 4)
-#[repr(C, packed)]
-#[derive(Debug, Copy, Clone)]
-pub struct MadtLocalApicNmi {
-    pub header: MadtSubheader,
-    pub processor_id: u8,
-    pub flags: u16,
-    pub local_apic_lint: u8,
-}
-
-/// Multiple APIC Description Table (MADT) representation wrapper.
-pub struct MadtTable {
-    pub local_apic_address: u32,
-    pub flags: u32,
-    pub local_apics: Vec<MadtLocalApic>,
-    pub io_apics: Vec<MadtIoApic>,
-    pub overrides: Vec<MadtInterruptSourceOverride>,
-    pub nmis: Vec<MadtLocalApicNmi>,
-}
-
-impl MadtTable {
-    pub fn new(local_apic_address: u32, flags: u32) -> Self {
-        Self {
-            local_apic_address,
-            flags,
-            local_apics: Vec::new(),
-            io_apics: Vec::new(),
-            overrides: Vec::new(),
-            nmis: Vec::new(),
-        }
-    }
-
-    pub fn to_bytes(&self, oem_id: [u8; 6], oem_table_id: [u8; 8]) -> Vec<u8> {
-        let mut body = Vec::new();
-        body.extend_from_slice(&self.local_apic_address.to_le_bytes());
-        body.extend_from_slice(&self.flags.to_le_bytes());
-
-        for x in &self.local_apics {
-            body.extend_from_slice(&struct_to_bytes(x));
-        }
-        for x in &self.io_apics {
-            body.extend_from_slice(&struct_to_bytes(x));
-        }
-        for x in &self.overrides {
-            body.extend_from_slice(&struct_to_bytes(x));
-        }
-        for x in &self.nmis {
-            body.extend_from_slice(&struct_to_bytes(x));
-        }
-
-        let mut header = AcpiTableHeader::new(*b"APIC", 3, oem_id, oem_table_id);
-        header.length = (36 + body.len()) as u32;
-
-        let mut table = struct_to_bytes(&header);
-        table.extend(body);
-
-        table[9] = 0;
-        table
-    }
-}
-
-/// MCFG PCI Segment Allocation Structure.
-#[repr(C, packed)]
-#[derive(Debug, Copy, Clone)]
-pub struct McfgAllocation {
-    pub base_address: u64,
-    pub pci_segment_group: u16,
-    pub start_bus_number: u8,
-    pub end_bus_number: u8,
-    pub reserved: u32,
-}
-
-/// PCI Express Memory Mapped Configuration Description Table (MCFG) representation wrapper.
-pub struct McfgTable {
-    pub allocations: Vec<McfgAllocation>,
-}
-
-impl McfgTable {
-    pub fn new() -> Self {
-        Self {
-            allocations: Vec::new(),
-        }
-    }
-
-    pub fn to_bytes(&self, oem_id: [u8; 6], oem_table_id: [u8; 8]) -> Vec<u8> {
-        let mut body = Vec::new();
-        body.extend_from_slice(&[0u8; 8]); // Reserved 8 bytes
-
-        for alloc in &self.allocations {
-            body.extend_from_slice(&struct_to_bytes(alloc));
-        }
-
-        let mut header = AcpiTableHeader::new(*b"MCFG", 1, oem_id, oem_table_id);
-        header.length = (36 + body.len()) as u32;
-
-        let mut table = struct_to_bytes(&header);
-        table.extend(body);
-
         table[9] = 0;
         table
     }
@@ -598,8 +214,7 @@ impl AcpiBuildTables {
         }
     }
 
-    /// Builds a full set of ACPI tables similar to QEMU's acpi_build for x86_64,
-    /// populating the `table_data` field.
+    /// Builds a full set of ACPI tables similar to QEMU's acpi_build for x86_64 (q35)
     pub fn build_x86_table_data(
         &mut self,
         oem_id: [u8; 6],
@@ -673,13 +288,11 @@ impl AcpiBuildTables {
 }
 
 /// Computes the ACPI checksum of a byte buffer.
-/// The checksum is computed such that the sum of all bytes in the table is 0 (modulo 256).
 pub fn acpi_checksum(data: &[u8]) -> u8 {
     let sum = data.iter().fold(0u8, |acc, &x| acc.wrapping_add(x));
     0u8.wrapping_sub(sum)
 }
 
-/// Helper function to serialize any packed POD struct to a byte vector.
 pub fn struct_to_bytes<T: Copy>(val: &T) -> Vec<u8> {
     let size = std::mem::size_of::<T>();
     let ptr = val as *const T as *const u8;
